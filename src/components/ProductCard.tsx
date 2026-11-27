@@ -40,11 +40,17 @@ export const ProductCard: React.FC<{ product: Product }> = ({ product }) => {
   const [notes, setNotes] = useState<string>('');
   const [justAdded, setJustAdded] = useState(false);
 
-  const activeVariant =
-    product.variants.find((v) => v.size === selectedSize) || product.variants[0];
+  const validVariants = (product.variants || []).filter(
+    (v) => v && typeof v.price === 'number'
+  );
 
-  const minPrice = Math.min(...product.variants.map((v) => v.price));
-  const maxPrice = Math.max(...product.variants.map((v) => v.price));
+  const activeVariant =
+    validVariants.find((v) => v.size === selectedSize) || validVariants[0];
+
+  const minPrice =
+    validVariants.length > 0 ? Math.min(...validVariants.map((v) => v.price)) : 0;
+  const maxPrice =
+    validVariants.length > 0 ? Math.max(...validVariants.map((v) => v.price)) : 0;
 
   const isUnavailable = product.isSoldOut || product.dailyStock <= 0;
   const isSparkling = product.category === 'Sparkling' || product.accentColor === 'coral';
@@ -193,7 +199,7 @@ export const ProductCard: React.FC<{ product: Product }> = ({ product }) => {
               <span className="text-[#1E6B38] font-semibold">{selectedSize}</span>
             </label>
             <div className="grid grid-cols-3 gap-2">
-              {product.variants.map((variant) => {
+              {validVariants.map((variant) => {
                 const isSelected = selectedSize === variant.size;
                 return (
                   <button

@@ -24,8 +24,11 @@ export const CustomerPage: React.FC = () => {
       ? products
       : products.filter((p) => p.category === selectedCategory);
 
-  const totalCartItems = cart.reduce((sum, i) => sum + i.quantity, 0);
-  const totalCartPrice = cart.reduce((sum, i) => sum + i.price * i.quantity, 0);
+  const totalCartItems = cart.reduce((sum, i) => sum + (i?.quantity ?? 0), 0);
+  const totalCartPrice = cart.reduce(
+    (sum, i) => sum + (i?.price ?? 0) * (i?.quantity ?? 0),
+    0
+  );
 
   return (
     <div className="min-h-screen flex flex-col justify-between bg-[#FBF9F5]">
@@ -140,13 +143,16 @@ export const CustomerPage: React.FC = () => {
                       </div>
                       <span className="text-xs font-semibold text-emerald-200">
                         Mulai{' '}
-                        {products.length > 0
-                          ? formatRupiah(
-                              Math.min(
-                                ...products.flatMap((p) => p.variants.map((v) => v.price))
-                              )
-                            )
-                          : formatRupiah(10000)}
+                        {(() => {
+                          const allPrices = products.flatMap((p) =>
+                            (p.variants || [])
+                              .filter((v) => v && typeof v.price === 'number')
+                              .map((v) => v.price)
+                          );
+                          return formatRupiah(
+                            allPrices.length > 0 ? Math.min(...allPrices) : 10000
+                          );
+                        })()}
                       </span>
                     </div>
 
@@ -155,8 +161,17 @@ export const CustomerPage: React.FC = () => {
                       {products.map((prod, index) => {
                         const isCoral =
                           prod.category === 'Sparkling' || prod.accentColor === 'coral';
-                        const minP = Math.min(...prod.variants.map((v) => v.price));
-                        const maxP = Math.max(...prod.variants.map((v) => v.price));
+                        const validVars = (prod.variants || []).filter(
+                          (v) => v && typeof v.price === 'number'
+                        );
+                        const minP =
+                          validVars.length > 0
+                            ? Math.min(...validVars.map((v) => v.price))
+                            : 0;
+                        const maxP =
+                          validVars.length > 0
+                            ? Math.max(...validVars.map((v) => v.price))
+                            : 0;
                         const numLabel = String(index + 1).padStart(2, '0');
                         const isOddLast =
                           products.length % 2 === 1 && index === products.length - 1;

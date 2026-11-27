@@ -226,7 +226,7 @@ export const TrackOrderModal: React.FC = () => {
                       </div>
                     </div>
                     <span className="font-bold text-stone-800">
-                      {formatRupiah(item.price * item.quantity)}
+                      {formatRupiah((item?.price ?? 0) * (item?.quantity ?? 0))}
                     </span>
                   </div>
                 ))}

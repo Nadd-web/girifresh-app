@@ -122,6 +122,22 @@ const INITIAL_ORDERS: Order[] = [
   },
 ];
 
+// Safe JSON array parser for Supabase jsonb/text columns
+const parseJsonArray = <T,>(value: unknown): T[] => {
+  if (Array.isArray(value)) {
+    return value.filter((item): item is T => Boolean(item));
+  }
+  if (typeof value === 'string') {
+    try {
+      const parsed = JSON.parse(value);
+      return Array.isArray(parsed) ? parsed.filter((item): item is T => Boolean(item)) : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+};
+
 // Supabase row mappers
 const mapProductToRow = (p: Product) => ({
   id: p.id,
@@ -137,19 +153,28 @@ const mapProductToRow = (p: Product) => ({
   highlights: p.highlights,
 });
 
-const mapRowToProduct = (row: Record<string, unknown>): Product => ({
-  id: String(row.id),
-  name: String(row.name ?? ''),
-  tagline: String(row.tagline ?? ''),
-  description: String(row.description ?? ''),
-  category: (row.category as Product['category']) ?? 'Classic',
-  badge: row.badge ? String(row.badge) : undefined,
-  variants: Array.isArray(row.variants) ? (row.variants as Product['variants']) : [],
-  dailyStock: Number(row.daily_stock ?? 0),
-  isSoldOut: Boolean(row.is_sold_out),
-  accentColor: (row.accent_color as Product['accentColor']) ?? 'green',
-  highlights: Array.isArray(row.highlights) ? (row.highlights as string[]) : [],
-});
+const mapRowToProduct = (row: Record<string, unknown>): Product => {
+  const id = String(row.id ?? '');
+  const fallbackProduct = INITIAL_PRODUCTS.find((p) => p.id === id) || INITIAL_PRODUCTS[0];
+  const parsedVariants = parseJsonArray<Product['variants'][number]>(row.variants).filter(
+    (v) => v && typeof v.size === 'string' && typeof v.price === 'number'
+  );
+  const parsedHighlights = parseJsonArray<string>(row.highlights).map(String);
+
+  return {
+    id: id || `gf-${Date.now()}`,
+    name: String(row.name ?? fallbackProduct.name),
+    tagline: String(row.tagline ?? fallbackProduct.tagline),
+    description: String(row.description ?? fallbackProduct.description),
+    category: (row.category as Product['category']) ?? fallbackProduct.category,
+    badge: row.badge ? String(row.badge) : undefined,
+    variants: parsedVariants.length > 0 ? parsedVariants : fallbackProduct.variants,
+    dailyStock: Number(row.daily_stock ?? fallbackProduct.dailyStock),
+    isSoldOut: Boolean(row.is_sold_out),
+    accentColor: (row.accent_color as Product['accentColor']) ?? fallbackProduct.accentColor,
+    highlights: parsedHighlights.length > 0 ? parsedHighlights : fallbackProduct.highlights,
+  };
+};
 
 const mapOrderToRow = (o: Order) => ({
   id: o.id,
@@ -158,10 +183,10 @@ const mapOrderToRow = (o: Order) => ({
   customer_phone: o.customerPhone,
   order_type: o.orderType,
   delivery_address: o.deliveryAddress ?? null,
-  table_number: o.tableNumber ?? null,
+  table_number: o.tableNumber ?? '',
   payment_method: o.paymentMethod,
-  payment_status: o.paymentStatus,
-  order_status: o.orderStatus,
+  payment_status: o.paymentStatus || 'Belum Bayar',
+  order_status: o.orderStatus || 'Menunggu Konfirmasi',
   items: o.items,
   total_amount: o.totalAmount,
   notes: o.notes ?? null,
@@ -178,7 +203,9 @@ const mapRowToOrder = (row: Record<string, unknown>): Order => ({
   paymentMethod: (row.payment_method as Order['paymentMethod']) ?? 'QRIS',
   paymentStatus: (row.payment_status as Order['paymentStatus']) ?? 'Belum Bayar',
   orderStatus: (row.order_status as Order['orderStatus']) ?? 'Menunggu Konfirmasi',
-  items: Array.isArray(row.items) ? (row.items as CartItem[]) : [],
+  items: parseJsonArray<CartItem>(row.items).filter(
+    (i) => i && typeof i.price === 'number' && typeof i.quantity === 'number'
+  ),
   totalAmount: Number(row.total_amount ?? 0),
   notes: row.notes ? String(row.notes) : undefined,
 });
@@ -233,7 +260,18 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [products, setProducts] = useState<Product[]>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEYS.PRODUCTS);
-      return saved ? JSON.parse(saved) : INITIAL_PRODUCTS;
+      if (!saved) return INITIAL_PRODUCTS;
+      const parsed = JSON.parse(saved);
+      if (!Array.isArray(parsed) || parsed.length === 0) return INITIAL_PRODUCTS;
+      return parsed
+        .filter((p): p is Product => Boolean(p && typeof p.id === 'string'))
+        .map((p) => ({
+          ...p,
+          variants: Array.isArray(p.variants)
+            ? p.variants.filter((v) => v && typeof v.price === 'number')
+            : [],
+          highlights: Array.isArray(p.highlights) ? p.highlights : [],
+        }));
     } catch {
       return INITIAL_PRODUCTS;
     }
@@ -242,7 +280,12 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [cart, setCart] = useState<CartItem[]>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEYS.CART);
-      return saved ? JSON.parse(saved) : [];
+      if (!saved) return [];
+      const parsed = JSON.parse(saved);
+      if (!Array.isArray(parsed)) return [];
+      return parsed.filter(
+        (i): i is CartItem => Boolean(i && typeof i.price === 'number' && typeof i.quantity === 'number')
+      );
     } catch {
       return [];
     }
@@ -251,7 +294,17 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [orders, setOrders] = useState<Order[]>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEYS.ORDERS);
-      return saved ? JSON.parse(saved) : INITIAL_ORDERS;
+      if (!saved) return INITIAL_ORDERS;
+      const parsed = JSON.parse(saved);
+      if (!Array.isArray(parsed)) return INITIAL_ORDERS;
+      return parsed
+        .filter((o): o is Order => Boolean(o && typeof o.id === 'string'))
+        .map((o) => ({
+          ...o,
+          items: Array.isArray(o.items)
+            ? o.items.filter((i) => i && typeof i.price === 'number' && typeof i.quantity === 'number')
+            : [],
+        }));
     } catch {
       return INITIAL_ORDERS;
     }
@@ -288,15 +341,20 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           .select('*')
           .order('created_at', { ascending: true });
 
-        if (!prodError && prodData) {
+        if (prodError) {
+          console.error('Supabase load products error (using local fallback):', prodError);
+          setProducts((prev) => (prev.length > 0 ? prev : INITIAL_PRODUCTS));
+        } else if (prodData) {
           if (prodData.length === 0) {
             const seedRows = INITIAL_PRODUCTS.map(mapProductToRow);
             const { error: seedError } = await client.from('products').insert(seedRows);
-            if (!seedError) {
-              setProducts(INITIAL_PRODUCTS);
+            if (seedError) {
+              console.error('Supabase seed products error:', seedError);
             }
+            setProducts(INITIAL_PRODUCTS);
           } else {
-            setProducts(prodData.map(mapRowToProduct));
+            const mapped = prodData.map(mapRowToProduct).filter((p) => p.variants.length > 0);
+            setProducts(mapped.length > 0 ? mapped : INITIAL_PRODUCTS);
           }
         }
 
@@ -305,7 +363,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           .select('*')
           .order('created_at', { ascending: false });
 
-        if (!orderError && orderData) {
+        if (orderError) {
+          console.error('Supabase load orders error:', orderError);
+        } else if (orderData) {
           setOrders(orderData.map(mapRowToOrder));
         }
       } catch (err) {
@@ -321,30 +381,40 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         'postgres_changes',
         { event: '*', schema: 'public', table: 'products' },
         () => {
-          client
-            .from('products')
-            .select('*')
-            .order('created_at', { ascending: true })
-            .then(({ data }) => {
-              if (data && data.length > 0) {
+          Promise.resolve(
+            client
+              .from('products')
+              .select('*')
+              .order('created_at', { ascending: true })
+          )
+            .then(({ data, error }) => {
+              if (error) {
+                console.error('Supabase realtime products error:', error);
+              } else if (data && data.length > 0) {
                 setProducts(data.map(mapRowToProduct));
               }
-            });
+            })
+            .catch((err) => console.error('Supabase realtime products error:', err));
         }
       )
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'orders' },
         () => {
-          client
-            .from('orders')
-            .select('*')
-            .order('created_at', { ascending: false })
-            .then(({ data }) => {
-              if (data) {
+          Promise.resolve(
+            client
+              .from('orders')
+              .select('*')
+              .order('created_at', { ascending: false })
+          )
+            .then(({ data, error }) => {
+              if (error) {
+                console.error('Supabase realtime orders error:', error);
+              } else if (data) {
                 setOrders(data.map(mapRowToOrder));
               }
-            });
+            })
+            .catch((err) => console.error('Supabase realtime orders error:', err));
         }
       )
       .subscribe();
@@ -379,7 +449,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     quantity: number,
     notes?: string
   ) => {
-    const variant = product.variants.find((v) => v.size === size) || product.variants[0];
+    const safeVariants = (product.variants || []).filter((v) => v && typeof v.price === 'number');
+    const variant = safeVariants.find((v) => v.size === size) || safeVariants[0];
     const compositeId = `${product.id}-${size}-${sugarLevel}-${iceLevel}-${notes?.trim() || ''}`;
 
     setCart((prev) => {
@@ -400,7 +471,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           productName: product.name,
           category: product.category,
           size,
-          price: variant.price,
+          price: variant?.price ?? 0,
           sugarLevel,
           iceLevel,
           quantity,
@@ -454,7 +525,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     >
   ): Order => {
     const cartSnapshot = [...cart];
-    const totalAmount = cartSnapshot.reduce((sum, item) => sum + item.price * item.quantity, 0);
+    const totalAmount = cartSnapshot.reduce(
+      (sum, item) => sum + (item?.price ?? 0) * (item?.quantity ?? 0),
+      0
+    );
     const newOrder: Order = {
       ...orderData,
       id: generateOrderCode(),
@@ -526,8 +600,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       );
     }
 
-    // Send order summary to Google Sheets Webhook if configured
-    const sheetsWebhookUrl = import.meta.env.VITE_SHEETS_WEBHOOK_URL as string | undefined;
+    // Send order summary to Google Sheets Webhook if configured (independent from Supabase)
+    const sheetsWebhookUrl = (import.meta.env.VITE_SHEETS_WEBHOOK_URL as string | undefined)?.trim();
     if (sheetsWebhookUrl) {
       const itemsSummary = cartSnapshot
         .map((item) => `${item.productName} (${item.size}) x${item.quantity}`)

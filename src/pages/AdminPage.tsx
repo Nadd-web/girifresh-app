@@ -521,7 +521,7 @@ export const AdminPage: React.FC = () => {
                             )}
                           </div>
                           <div className="font-extrabold text-stone-800">
-                            {formatRupiah(item.price * item.quantity)}
+                            {formatRupiah((item?.price ?? 0) * (item?.quantity ?? 0))}
                           </div>
                         </div>
                       ))}
@@ -627,19 +627,21 @@ export const AdminPage: React.FC = () => {
                         Harga Varian Kemasan
                       </div>
                       <div className="grid grid-cols-3 gap-2">
-                        {prod.variants.map((v) => (
-                          <div
-                            key={v.size}
-                            className="p-2 rounded-xl bg-white border border-stone-200/80 text-center"
-                          >
-                            <div className="text-[11px] font-semibold text-stone-500">
-                              {v.size}
+                        {(prod.variants || [])
+                          .filter((v) => v && typeof v.price === 'number')
+                          .map((v) => (
+                            <div
+                              key={v.size}
+                              className="p-2 rounded-xl bg-white border border-stone-200/80 text-center"
+                            >
+                              <div className="text-[11px] font-semibold text-stone-500">
+                                {v.size}
+                              </div>
+                              <div className="text-xs font-extrabold text-[#1E6B38]">
+                                {formatRupiah(v?.price ?? 0)}
+                              </div>
                             </div>
-                            <div className="text-xs font-extrabold text-[#1E6B38]">
-                              {formatRupiah(v.price)}
-                            </div>
-                          </div>
-                        ))}
+                          ))}
                       </div>
                     </div>
 

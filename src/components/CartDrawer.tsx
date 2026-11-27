@@ -15,7 +15,10 @@ export const CartDrawer: React.FC = () => {
 
   if (!isCartOpen) return null;
 
-  const totalAmount = cart.reduce((sum, item) => sum + item.price * item.quantity, 0);
+  const totalAmount = cart.reduce(
+    (sum, item) => sum + (item?.price ?? 0) * (item?.quantity ?? 0),
+    0
+  );
   const totalQty = cart.reduce((sum, item) => sum + item.quantity, 0);
 
   const handleProceedCheckout = () => {
@@ -134,10 +137,10 @@ export const CartDrawer: React.FC = () => {
                     <div className="pt-2 border-t border-stone-100 flex items-center justify-between">
                       <div>
                         <span className="text-xs text-stone-400 block">
-                          {formatRupiah(item.price)} x {item.quantity}
+                          {formatRupiah(item?.price ?? 0)} x {item?.quantity ?? 0}
                         </span>
                         <span className="text-sm font-extrabold text-[#1E6B38]">
-                          {formatRupiah(item.price * item.quantity)}
+                          {formatRupiah((item?.price ?? 0) * (item?.quantity ?? 0))}
                         </span>
                       </div>
 

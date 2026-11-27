@@ -42,7 +42,10 @@ export const CheckoutModal: React.FC = () => {
 
   if (!isCheckoutOpen) return null;
 
-  const totalAmount = cart.reduce((sum, item) => sum + item.price * item.quantity, 0);
+  const totalAmount = cart.reduce(
+    (sum, item) => sum + (item?.price ?? 0) * (item?.quantity ?? 0),
+    0
+  );
 
   const handleClose = () => {
     setCreatedOrder(null);
@@ -86,7 +89,7 @@ export const CheckoutModal: React.FC = () => {
       .map(
         (item, idx) =>
           `${idx + 1}. *${item.productName}* (${item.size}) x${item.quantity} = ${formatRupiah(
-            item.price * item.quantity
+            (item?.price ?? 0) * (item?.quantity ?? 0)
           )}\n   • Gula: ${item.sugarLevel} | Es: ${item.iceLevel}${
             item.notes ? `\n   • Catatan: ${item.notes}` : ''
           }`
@@ -227,7 +230,7 @@ Terima kasih! Mohon segera diproses ya 🙏`;
                         {item.productName} ({item.size}) x{item.quantity}
                       </span>
                       <span className="font-semibold">
-                        {formatRupiah(item.price * item.quantity)}
+                        {formatRupiah((item?.price ?? 0) * (item?.quantity ?? 0))}
                       </span>
                     </div>
                   ))}
