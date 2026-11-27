@@ -465,30 +465,32 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       totalAmount,
     };
 
-    // Calculate stock updates
-    const stockUpdates: { id: string; daily_stock: number; is_sold_out: boolean }[] = [];
-    setProducts((prevProducts) =>
-      prevProducts.map((prod) => {
+    // Calculate stock updates synchronously from current products
+    const stockUpdates = products
+      .map((prod) => {
         const orderedQty = cartSnapshot
           .filter((item) => item.productId === prod.id)
           .reduce((sum, item) => sum + item.quantity, 0);
-        if (orderedQty > 0) {
-          const nextStock = Math.max(0, prod.dailyStock - orderedQty);
-          const nextSoldOut = nextStock === 0 ? true : prod.isSoldOut;
-          stockUpdates.push({
-            id: prod.id,
-            daily_stock: nextStock,
-            is_sold_out: nextSoldOut,
-          });
-          return {
-            ...prod,
-            dailyStock: nextStock,
-            isSoldOut: nextSoldOut,
-          };
-        }
-        return prod;
+        if (orderedQty <= 0) return null;
+        const nextStock = Math.max(0, prod.dailyStock - orderedQty);
+        return {
+          id: prod.id,
+          daily_stock: nextStock,
+          is_sold_out: nextStock === 0 ? true : prod.isSoldOut,
+        };
       })
-    );
+      .filter(Boolean) as { id: string; daily_stock: number; is_sold_out: boolean }[];
+
+    if (stockUpdates.length > 0) {
+      setProducts((prevProducts) =>
+        prevProducts.map((prod) => {
+          const upd = stockUpdates.find((u) => u.id === prod.id);
+          return upd
+            ? { ...prod, dailyStock: upd.daily_stock, isSoldOut: upd.is_sold_out }
+            : prod;
+        })
+      );
+    }
 
     setOrders((prev) => [newOrder, ...prev]);
     clearCart();
@@ -496,20 +498,26 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     // Persist order and decrement daily_stock in Supabase
     if (supabase) {
       const client = supabase;
-      client
-        .from('orders')
-        .insert(mapOrderToRow(newOrder))
+      Promise.resolve(client.from('orders').insert(mapOrderToRow(newOrder)))
         .then(({ error }) => {
           if (error) console.error('Supabase insert order error:', error);
+        })
+        .catch((err) => {
+          console.error('Supabase insert order error:', err);
         });
 
       stockUpdates.forEach((upd) => {
-        client
-          .from('products')
-          .update({ daily_stock: upd.daily_stock, is_sold_out: upd.is_sold_out })
-          .eq('id', upd.id)
+        Promise.resolve(
+          client
+            .from('products')
+            .update({ daily_stock: upd.daily_stock, is_sold_out: upd.is_sold_out })
+            .eq('id', upd.id)
+        )
           .then(({ error }) => {
             if (error) console.error('Supabase update daily_stock error:', error);
+          })
+          .catch((err) => {
+            console.error('Supabase update daily_stock error:', err);
           });
       });
     }
