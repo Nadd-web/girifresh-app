@@ -520,6 +520,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             console.error('Supabase update daily_stock error:', err);
           });
       });
+    } else {
+      console.error(
+        'Supabase insert order skipped: VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY is empty.'
+      );
     }
 
     // Send order summary to Google Sheets Webhook if configured
