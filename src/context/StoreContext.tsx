@@ -9,6 +9,7 @@ import {
   SugarLevel,
   IceLevel,
 } from '../types';
+import { supabase } from '../lib/supabase';
 
 const INITIAL_PRODUCTS: Product[] = [
   {
@@ -121,6 +122,67 @@ const INITIAL_ORDERS: Order[] = [
   },
 ];
 
+// Supabase row mappers
+const mapProductToRow = (p: Product) => ({
+  id: p.id,
+  name: p.name,
+  tagline: p.tagline,
+  description: p.description,
+  category: p.category,
+  badge: p.badge ?? null,
+  variants: p.variants,
+  daily_stock: p.dailyStock,
+  is_sold_out: p.isSoldOut,
+  accent_color: p.accentColor,
+  highlights: p.highlights,
+});
+
+const mapRowToProduct = (row: Record<string, unknown>): Product => ({
+  id: String(row.id),
+  name: String(row.name ?? ''),
+  tagline: String(row.tagline ?? ''),
+  description: String(row.description ?? ''),
+  category: (row.category as Product['category']) ?? 'Classic',
+  badge: row.badge ? String(row.badge) : undefined,
+  variants: Array.isArray(row.variants) ? (row.variants as Product['variants']) : [],
+  dailyStock: Number(row.daily_stock ?? 0),
+  isSoldOut: Boolean(row.is_sold_out),
+  accentColor: (row.accent_color as Product['accentColor']) ?? 'green',
+  highlights: Array.isArray(row.highlights) ? (row.highlights as string[]) : [],
+});
+
+const mapOrderToRow = (o: Order) => ({
+  id: o.id,
+  created_at: o.createdAt,
+  customer_name: o.customerName,
+  customer_phone: o.customerPhone,
+  order_type: o.orderType,
+  delivery_address: o.deliveryAddress ?? null,
+  table_number: o.tableNumber ?? null,
+  payment_method: o.paymentMethod,
+  payment_status: o.paymentStatus,
+  order_status: o.orderStatus,
+  items: o.items,
+  total_amount: o.totalAmount,
+  notes: o.notes ?? null,
+});
+
+const mapRowToOrder = (row: Record<string, unknown>): Order => ({
+  id: String(row.id),
+  createdAt: String(row.created_at ?? new Date().toISOString()),
+  customerName: String(row.customer_name ?? ''),
+  customerPhone: String(row.customer_phone ?? ''),
+  orderType: (row.order_type as Order['orderType']) ?? 'Pickup',
+  deliveryAddress: row.delivery_address ? String(row.delivery_address) : undefined,
+  tableNumber: row.table_number ? String(row.table_number) : undefined,
+  paymentMethod: (row.payment_method as Order['paymentMethod']) ?? 'QRIS',
+  paymentStatus: (row.payment_status as Order['paymentStatus']) ?? 'Belum Bayar',
+  orderStatus: (row.order_status as Order['orderStatus']) ?? 'Menunggu Konfirmasi',
+  items: Array.isArray(row.items) ? (row.items as CartItem[]) : [],
+  totalAmount: Number(row.total_amount ?? 0),
+  notes: row.notes ? String(row.notes) : undefined,
+});
+
 interface StoreContextType {
   products: Product[];
   cart: CartItem[];
@@ -213,6 +275,84 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   useEffect(() => {
     localStorage.setItem(STORAGE_KEYS.ORDERS, JSON.stringify(orders));
   }, [orders]);
+
+  // Load initial data from Supabase (with automatic seed if products table is empty) & subscribe to realtime updates
+  useEffect(() => {
+    if (!supabase) return;
+    const client = supabase;
+
+    const syncInitialData = async () => {
+      try {
+        const { data: prodData, error: prodError } = await client
+          .from('products')
+          .select('*')
+          .order('created_at', { ascending: true });
+
+        if (!prodError && prodData) {
+          if (prodData.length === 0) {
+            const seedRows = INITIAL_PRODUCTS.map(mapProductToRow);
+            const { error: seedError } = await client.from('products').insert(seedRows);
+            if (!seedError) {
+              setProducts(INITIAL_PRODUCTS);
+            }
+          } else {
+            setProducts(prodData.map(mapRowToProduct));
+          }
+        }
+
+        const { data: orderData, error: orderError } = await client
+          .from('orders')
+          .select('*')
+          .order('created_at', { ascending: false });
+
+        if (!orderError && orderData) {
+          setOrders(orderData.map(mapRowToOrder));
+        }
+      } catch (err) {
+        console.error('Supabase sync error:', err);
+      }
+    };
+
+    syncInitialData();
+
+    const channel = client
+      .channel('girifresh-realtime')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'products' },
+        () => {
+          client
+            .from('products')
+            .select('*')
+            .order('created_at', { ascending: true })
+            .then(({ data }) => {
+              if (data && data.length > 0) {
+                setProducts(data.map(mapRowToProduct));
+              }
+            });
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'orders' },
+        () => {
+          client
+            .from('orders')
+            .select('*')
+            .order('created_at', { ascending: false })
+            .then(({ data }) => {
+              if (data) {
+                setOrders(data.map(mapRowToOrder));
+              }
+            });
+        }
+      )
+      .subscribe();
+
+    return () => {
+      client.removeChannel(channel);
+    };
+  }, []);
 
   // Listen to cross-tab storage updates so Admin & Customer pages sync in real-time
   useEffect(() => {
@@ -313,29 +453,37 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       'id' | 'createdAt' | 'orderStatus' | 'paymentStatus' | 'items' | 'totalAmount'
     >
   ): Order => {
-    const totalAmount = cart.reduce((sum, item) => sum + item.price * item.quantity, 0);
+    const cartSnapshot = [...cart];
+    const totalAmount = cartSnapshot.reduce((sum, item) => sum + item.price * item.quantity, 0);
     const newOrder: Order = {
       ...orderData,
       id: generateOrderCode(),
       createdAt: new Date().toISOString(),
       orderStatus: 'Menunggu Konfirmasi',
       paymentStatus: 'Belum Bayar',
-      items: [...cart],
+      items: cartSnapshot,
       totalAmount,
     };
 
-    // Deduct daily stock for ordered items
+    // Calculate stock updates
+    const stockUpdates: { id: string; daily_stock: number; is_sold_out: boolean }[] = [];
     setProducts((prevProducts) =>
       prevProducts.map((prod) => {
-        const orderedQty = cart
+        const orderedQty = cartSnapshot
           .filter((item) => item.productId === prod.id)
           .reduce((sum, item) => sum + item.quantity, 0);
         if (orderedQty > 0) {
           const nextStock = Math.max(0, prod.dailyStock - orderedQty);
+          const nextSoldOut = nextStock === 0 ? true : prod.isSoldOut;
+          stockUpdates.push({
+            id: prod.id,
+            daily_stock: nextStock,
+            is_sold_out: nextSoldOut,
+          });
           return {
             ...prod,
             dailyStock: nextStock,
-            isSoldOut: nextStock === 0 ? true : prod.isSoldOut,
+            isSoldOut: nextSoldOut,
           };
         }
         return prod;
@@ -344,6 +492,56 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     setOrders((prev) => [newOrder, ...prev]);
     clearCart();
+
+    // Persist order and decrement daily_stock in Supabase
+    if (supabase) {
+      const client = supabase;
+      client
+        .from('orders')
+        .insert(mapOrderToRow(newOrder))
+        .then(({ error }) => {
+          if (error) console.error('Supabase insert order error:', error);
+        });
+
+      stockUpdates.forEach((upd) => {
+        client
+          .from('products')
+          .update({ daily_stock: upd.daily_stock, is_sold_out: upd.is_sold_out })
+          .eq('id', upd.id)
+          .then(({ error }) => {
+            if (error) console.error('Supabase update daily_stock error:', error);
+          });
+      });
+    }
+
+    // Send order summary to Google Sheets Webhook if configured
+    const sheetsWebhookUrl = import.meta.env.VITE_SHEETS_WEBHOOK_URL as string | undefined;
+    if (sheetsWebhookUrl) {
+      const itemsSummary = cartSnapshot
+        .map((item) => `${item.productName} (${item.size}) x${item.quantity}`)
+        .join(', ');
+
+      fetch(sheetsWebhookUrl, {
+        method: 'POST',
+        mode: 'no-cors',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          order_code: newOrder.id,
+          customer_name: newOrder.customerName,
+          customer_phone: newOrder.customerPhone,
+          order_type: newOrder.orderType,
+          items_summary: itemsSummary,
+          total_amount: newOrder.totalAmount,
+          payment_method: newOrder.paymentMethod,
+          status: newOrder.orderStatus,
+        }),
+      }).catch((err) => {
+        console.error('Google Sheets webhook error:', err);
+      });
+    }
+
     return newOrder;
   };
 
@@ -351,16 +549,43 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setOrders((prev) =>
       prev.map((order) => (order.id === orderId ? { ...order, orderStatus: status } : order))
     );
+    if (supabase) {
+      supabase
+        .from('orders')
+        .update({ order_status: status })
+        .eq('id', orderId)
+        .then(({ error }) => {
+          if (error) console.error('Supabase updateOrderStatus error:', error);
+        });
+    }
   };
 
   const updatePaymentStatus = (orderId: string, status: PaymentStatus) => {
     setOrders((prev) =>
       prev.map((order) => (order.id === orderId ? { ...order, paymentStatus: status } : order))
     );
+    if (supabase) {
+      supabase
+        .from('orders')
+        .update({ payment_status: status })
+        .eq('id', orderId)
+        .then(({ error }) => {
+          if (error) console.error('Supabase updatePaymentStatus error:', error);
+        });
+    }
   };
 
   const deleteOrder = (orderId: string) => {
     setOrders((prev) => prev.filter((order) => order.id !== orderId));
+    if (supabase) {
+      supabase
+        .from('orders')
+        .delete()
+        .eq('id', orderId)
+        .then(({ error }) => {
+          if (error) console.error('Supabase deleteOrder error:', error);
+        });
+    }
   };
 
   const addProduct = (productData: Omit<Product, 'id'>) => {
@@ -369,41 +594,108 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       id: `gf-${Date.now()}`,
     };
     setProducts((prev) => [...prev, newProduct]);
+    if (supabase) {
+      supabase
+        .from('products')
+        .insert(mapProductToRow(newProduct))
+        .then(({ error }) => {
+          if (error) console.error('Supabase addProduct error:', error);
+        });
+    }
   };
 
   const updateProduct = (updatedProduct: Product) => {
     setProducts((prev) =>
       prev.map((prod) => (prod.id === updatedProduct.id ? updatedProduct : prod))
     );
+    if (supabase) {
+      supabase
+        .from('products')
+        .update(mapProductToRow(updatedProduct))
+        .eq('id', updatedProduct.id)
+        .then(({ error }) => {
+          if (error) console.error('Supabase updateProduct error:', error);
+        });
+    }
   };
 
   const deleteProduct = (productId: string) => {
     setProducts((prev) => prev.filter((prod) => prod.id !== productId));
+    if (supabase) {
+      supabase
+        .from('products')
+        .delete()
+        .eq('id', productId)
+        .then(({ error }) => {
+          if (error) console.error('Supabase deleteProduct error:', error);
+        });
+    }
   };
 
   const toggleProductSoldOut = (productId: string) => {
+    let nextSoldOut = false;
     setProducts((prev) =>
-      prev.map((prod) =>
-        prod.id === productId ? { ...prod, isSoldOut: !prod.isSoldOut } : prod
-      )
+      prev.map((prod) => {
+        if (prod.id === productId) {
+          nextSoldOut = !prod.isSoldOut;
+          return { ...prod, isSoldOut: nextSoldOut };
+        }
+        return prod;
+      })
     );
+    if (supabase) {
+      supabase
+        .from('products')
+        .update({ is_sold_out: nextSoldOut })
+        .eq('id', productId)
+        .then(({ error }) => {
+          if (error) console.error('Supabase toggleProductSoldOut error:', error);
+        });
+    }
   };
 
   const updateProductStock = (productId: string, newStock: number) => {
     const clamped = Math.max(0, newStock);
+    let nextSoldOut = clamped === 0;
     setProducts((prev) =>
-      prev.map((prod) =>
-        prod.id === productId
-          ? { ...prod, dailyStock: clamped, isSoldOut: clamped === 0 ? true : prod.isSoldOut }
-          : prod
-      )
+      prev.map((prod) => {
+        if (prod.id === productId) {
+          nextSoldOut = clamped === 0 ? true : prod.isSoldOut;
+          return { ...prod, dailyStock: clamped, isSoldOut: nextSoldOut };
+        }
+        return prod;
+      })
     );
+    if (supabase) {
+      supabase
+        .from('products')
+        .update({ daily_stock: clamped, is_sold_out: nextSoldOut })
+        .eq('id', productId)
+        .then(({ error }) => {
+          if (error) console.error('Supabase updateProductStock error:', error);
+        });
+    }
   };
 
   const resetDemoData = () => {
     setProducts(INITIAL_PRODUCTS);
     setOrders(INITIAL_ORDERS);
     setCart([]);
+    if (supabase) {
+      const client = supabase;
+      client
+        .from('products')
+        .upsert(INITIAL_PRODUCTS.map(mapProductToRow))
+        .then(({ error }) => {
+          if (error) console.error('Supabase reset products error:', error);
+        });
+      client
+        .from('orders')
+        .upsert(INITIAL_ORDERS.map(mapOrderToRow))
+        .then(({ error }) => {
+          if (error) console.error('Supabase reset orders error:', error);
+        });
+    }
   };
 
   return (
